@@ -10,10 +10,12 @@ from __future__ import annotations
 from datetime import datetime, time, timedelta
 from typing import Any, Mapping, Sequence
 
-from priority_engine import (_datetime, explain_priority, is_active, priority_score,
-                             task_load, task_minutes)
+from priority_engine import (DEFAULT_STUDY_END, DEFAULT_STUDY_START, _datetime,
+                             explain_priority, is_active, ordering_key, task_load,
+                             task_minutes)
 
-DEFAULT_MAX_SESSION = 90   # minutes; long tasks are split into sessions this size
+DEFAULT_MAX_SESSION = 90   # minutes; the longest single sitting taken per pass
+MIN_SESSION = 20           # shortest sitting worth taking while another task can use the day
 
 
 def _get(task: Mapping[str, Any] | Any, key: str, default=None):
@@ -38,9 +40,15 @@ def _deadline_date(task, tz):
 
 
 def plan_week(tasks, *, daily_minutes=180, days: int = 7, energy=3, now=None,
-              max_session: int = DEFAULT_MAX_SESSION) -> dict:
-    """Plan ``days`` days starting today. ``max_session`` is the longest single
-    sitting taken per pass; a task gets at most one block per day (``part`` n of ``parts`` days).
+              max_session: int = DEFAULT_MAX_SESSION,
+              min_session: int = MIN_SESSION,
+              study_start: int = DEFAULT_STUDY_START,
+              study_end: int = DEFAULT_STUDY_END) -> dict:
+    """Plan ``days`` days starting today.
+
+    ``max_session`` caps a single sitting; a long task is split into as many
+    sittings as it needs, even on the same day. A day is only left with unused
+    time when every remaining task is finished.
 
     ``daily_minutes`` and ``energy`` may be a single value or a list with one
     entry per day (the last entry repeats). Returns::
@@ -55,12 +63,16 @@ def plan_week(tasks, *, daily_minutes=180, days: int = 7, energy=3, now=None,
         raise ValueError("days must be at least 1")
     if max_session < 1:
         raise ValueError("max_session must be positive")
+    if min_session < 1:
+        raise ValueError("min_session must be positive")
     now = _datetime(now) if now is not None else datetime.now().astimezone()
     tz = now.tzinfo
     active = [t for t in tasks if is_active(t)]
-    remaining = {id(t): task_minutes(t) for t in active}
-    parts_done = {id(t): 0 for t in active}
-    deadline_day = {id(t): _deadline_date(t, tz) for t in active}
+    # Indexes, not id(), key the working state so each task is tracked by its
+    # position in ``active`` for the whole plan.
+    remaining = [task_minutes(task) for task in active]
+    parts_done = [0 for _ in active]
+    deadline_day = [_deadline_date(task, tz) for task in active]
     plan_days = []
 
     for d in range(days):
@@ -71,50 +83,68 @@ def plan_week(tasks, *, daily_minutes=180, days: int = 7, energy=3, now=None,
         entry = {"date": day.isoformat(), "energy": day_energy,
                  "available_minutes": budget, "used_minutes": 0, "blocks": []}
         left = budget
-        candidates = [t for t in active if remaining[id(t)] > 0
-                      and (deadline_day[id(t)] is None or deadline_day[id(t)] >= day
-                           or deadline_day[id(t)] < now.date())]
-        ranked = sorted(candidates, key=lambda t: (-priority_score(t, now=stamp, energy=day_energy),
-                                                   str(_get(t, "id", _get(t, "title", "")))))
-        first_pass, progress = True, True
-        while left > 0 and progress:      # extra passes let a lone urgent task fill the day
+        candidates = [index for index, task in enumerate(active)
+                      if remaining[index] > 0
+                      and (deadline_day[index] is None or deadline_day[index] >= day
+                           or deadline_day[index] < now.date())]
+        # Same ordering rule as the daily scheduler: inside 48 hours the task
+        # with the least slack wins, so a longer later deadline cannot jump the
+        # queue. Ranking by score alone inverted those bands.
+        ranked = sorted(candidates,
+                        key=lambda index: ordering_key(active[index], now=stamp,
+                                                       energy=day_energy,
+                                                       study_start=study_start,
+                                                       study_end=study_end))
+        progress = True
+        while left > 0 and progress:      # extra passes let urgent work fill the day
             progress = False
-            for task in ranked:
+            for index in ranked:
                 if left <= 0:
                     break
-                if remaining[id(task)] <= 0:
+                if remaining[index] <= 0:
                     continue
-                chunk = min(remaining[id(task)], left, max_session)
-                # First pass: leave long tasks for a day with room rather than a sliver.
-                if first_pass and chunk < remaining[id(task)] and chunk < min(30, remaining[id(task)]):
+                chunk = min(remaining[index], left, max_session)
+                if chunk <= 0:
                     continue
-                remaining[id(task)] -= chunk
+                # Prefer a full sitting. Only skip a sliver when a different
+                # task can still take a proper block today, so a long task is
+                # never dropped just because the day is nearly full.
+                if chunk < remaining[index] and chunk < min_session:
+                    others_can_use_time = any(
+                        remaining[other] > 0 and (
+                            remaining[other] <= left
+                            or min(remaining[other], left, max_session) >= min_session)
+                        for other in ranked if other != index
+                    )
+                    if others_can_use_time:
+                        continue
+                remaining[index] -= chunk
                 left -= chunk
                 progress = True
-                block = next((x for x in entry["blocks"] if x["_key"] == id(task)), None)
-                if block:                 # same task again today: one longer block
-                    block["minutes"] += chunk
-                    continue
-                parts_done[id(task)] += 1
+                parts_done[index] += 1
+                task = active[index]
                 entry["blocks"].append({
-                    "id": _get(task, "id"), "title": _get(task, "title", ""), "minutes": chunk,
-                    "part": parts_done[id(task)], "parts": 0, "_key": id(task),
+                    "id": _get(task, "id"), "title": _get(task, "title", ""),
+                    "minutes": chunk, "part": parts_done[index], "parts": 0,
+                    "_index": index,
                     "load_level": task_load(task), "deadline": _get(task, "deadline"),
-                    "reason": explain_priority(task, now=stamp, energy=day_energy),
+                    "reason": explain_priority(task, now=stamp, energy=day_energy,
+                                               study_start=study_start,
+                                               study_end=study_end),
                 })
-            first_pass = False
         entry["used_minutes"] = budget - left
         plan_days.append(entry)
 
     for entry in plan_days:
         for block in entry["blocks"]:
-            block["parts"] = parts_done[block.pop("_key")]
+            block["parts"] = parts_done[block.pop("_index")]
+
     at_risk, late = [], []
-    for task in active:
-        short = remaining[id(task)]
+    for index, task in enumerate(active):
+        short = remaining[index]
         if short <= 0:
             continue
-        dd = deadline_day[id(task)]
+        dd = deadline_day[index]
         info = {"id": _get(task, "id"), "title": _get(task, "title", ""),
                 "deadline": _get(task, "deadline"), "short_minutes": short}
         if dd is not None and dd < now.date():
