@@ -1,71 +1,197 @@
-# AuraPlan
+# Beta — interface
 
-**An offline, context-aware academic productivity assistant.**
+## Frontend polish — requested palette and typography
 
-AuraPlan helps students organize academic work and decide what to focus on next. It is designed around task deadlines, estimated effort, and the student's current energy level, with local storage and offline-first operation.
+Applied a consistent soft-green and forest-green design across the Qt interface.
+The light theme now uses the requested `#E8F5E9`, `#A5D6A7`, `#66BB6A`, and
+`#1B5E20` colors and is the first-run default. The dark theme uses the same
+green identity with dark surfaces. Cards, task rows, navigation,
+buttons, selection states, charts, focus indicators, and form controls all read
+from the shared theme tokens, so the change reaches every screen together.
 
-> **Project status:** Student project in development. Features and setup instructions may change as implementation progresses.
+The global typeface now prefers DM Sans, then Geist Sans, with Segoe UI and the
+system sans-serif as fallbacks. This keeps the interface readable on Windows
+installations without either display font.
 
+### Files included for merge
 
-## Preview:
+`files/theme.py` contains the color tokens, font selection, and shared styles.
+`files/main_window.py` selects the warm light theme for a fresh profile. The
+rest of `files/` is the current `app/ui` source snapshot and can be copied into
+the corresponding `app/ui` paths when integrating this frontend work.
 
+### Change report
 
-https://github.com/user-attachments/assets/12c25e84-4560-473f-a7a0-e0b2e33df1d8
+- Replaced blue light and dark accents with the requested green-and-cream system.
+- Changed the fresh-install appearance from dark to the requested light palette.
+- Standardized font selection with DM Sans and Geist Sans fallbacks.
+- Kept theme-driven component styling so buttons, boxes, fields, charts, and
+  navigation stay aligned when switching themes.
 
+## Frontend bug and glitch fixes
 
-## The idea
+- Routed microphone worker updates through Qt signals so listening state,
+  partial transcripts, and final results update widgets on the GUI thread.
+- Removed the assistant welcome card after the first command and retained the
+  chat history when the theme or interface scale rebuilds the shell.
+- Converted stored timezone-aware deadlines to local time for editing and
+  deadline labels, preventing edits from silently shifting a task's due time.
+- Updated the task editor's deadline caption immediately when the calendar
+  selection changes.
+- Made Reduce motion stop the assistant orb loop and toast fades, including an
+  animation that is already running when the setting changes.
+- Added keyboard tab focus, visible focus styling, accessible names, and
+  Enter/Space activation for task rows and task completion controls.
+- Made the main window, profile picker, task editor, and settings sheet respect
+  available screen geometry at large interface scales.
+- Reflowed Today and task editor controls on narrower screens, and elided task
+  titles to the row's actual available width.
+- Kept toast messages inside narrow windows and resized their height after
+  wrapping to avoid clipped text.
+- Matched Today clock slots to planned tasks by task ID, and attached the
+  initial page body to its scroll area to avoid an orphaned widget.
 
-Most task lists help you record what needs to be done. AuraPlan aims to help answer: **“Given my tasks, deadlines, and energy right now, what should I work on next?”**
+### Files changed for this pass
 
-For example, when energy is low, it could recommend a lighter reading or note-organizing task. When energy is high, it could prioritize a demanding assignment that is approaching its deadline.
+`main_window.py`, `page_assistant.py`, `page_base.py`, `page_today.py`,
+`settings_sheet.py`, `shell.py`, `task_form.py`, `theme.py`, and `widgets.py`.
+The `files/` directory is refreshed from the current `app/ui` source.
 
-## Planned features
+Owner of `app/ui`: the window shell, the four screens, the task sheet, and the
+design/animation system behind them.
 
-- Create, view, edit, complete, and delete academic tasks
-- Record subjects, due dates, priorities, and estimated durations
-- Recommend tasks using local rules that consider deadlines, task load, and energy level
-- Store task data locally in SQLite
-- Explore optional offline voice commands for quick task entry
-- Explore optional focus-session presence tracking
+## This pass — the interface was rebuilt from scratch
 
-Voice input and focus tracking are optional planned components; availability will depend on the current release and supported hardware.
+The old UI was a stack of CustomTkinter panels: stat tiles, an "PLAN SETTINGS"
+box with six controls, dense uppercase headings and one-line task cards packed
+with numbers. It also felt static, because nothing moved unless a widget was
+clicked.
 
-## Planned technology
+**The tech stack did not change** (Python + Tk, still one `python main.py`, still
+offline), but the UI layer was replaced: every surface is now drawn on a Tk
+`Canvas` at 60 fps by a small tween engine. CustomTkinter is no longer imported
+anywhere, so it was removed from `requirements.txt`.
 
-- **Language:** Python
-- **Desktop interface:** Tkinter or CustomTkinter
-- **Database:** SQLite
-- **Scheduling and classification:** Lightweight, local rule-based logic
-- **Possible optional components:** Vosk for offline speech recognition; OpenCV for focus-session presence detection
+### What is on screen now
 
-AuraPlan is intended to work without cloud AI or an internet connection for its core task-management and recommendation features.
+| Screen | What it shows |
+| --- | --- |
+| **Today** | Greeting + one number line (open, minutes studied, streak). One hero card: progress ring, the next block, *Start focus* / *Done*, and the only two settings (study time, energy) as small inline controls. One short line if work will not fit, with a single **+30 min** action. The day's plan as quiet rows. |
+| **Week** | A seven-day strip with animated bars, then one card per day with only the work on it. |
+| **Tasks** | Search and All/Open/Done filter at the top, then plain rows. Completion is a circle on the left; everything else lives in the task sheet. |
+| **Assistant** | A breathing mic orb, the conversation, three suggestion chips, and one input row. |
 
-## Getting started
+Removed: stat tiles, the deadline banner list, "QUICK CAPTURE", "PLAN SETTINGS",
+"YOUR PATTERNS" banner, per-row button clusters, the theme image icon, and the
+dashboard's 800-line view renderer.
 
-The application is under development, so installation steps will be added when the repository has a runnable release. The planned baseline is a Python desktop application using SQLite for local data storage.
+### Motion
 
-When setup is available, this section should include the supported Python version, dependency installation command, and launch command.
+`motion.py` is one animator per window with a single 16 ms loop; widgets register
+tweens and are silently dropped when destroyed. It drives:
 
-## How recommendations are intended to work
+- a 900 ms ring sweep and count on open, bars that grow from the baseline;
+- hover fade and 1 px press feedback on every button, hover lift on cards;
+- a rail selection that slides, pages that slide in from 22 px;
+- rows that rise into place with a small stagger, toasts that slide up;
+- the focus dot pulsing, the assistant orb breathing/pulsing with the mic level.
 
-AuraPlan's planned recommendation logic uses information such as:
+### Design system
 
-1. **Deadline urgency** — tasks due sooner receive more attention.
-2. **Task load** — tasks are grouped or scored by estimated mental effort.
-3. **Current energy** — recommendations favor tasks that fit the student's reported energy level.
+`theme.py` holds two palettes (dark default, warm paper light), one type scale
+and spacing/radius tokens. `widgets.py` is the kit: rounded card, pill button,
+icon (drawn from lines, no image assets), ring, bar, segmented control, stepper,
+text field, checkbox, mini calendar, toast and a scroll area with a slim
+indicator. All state (theme, minutes, energy, speech) is remembered in
+`ui.json` through `preferences.py`.
 
-Recommendations are decision support. Students remain in control of their schedule and can choose any task.
+### Files
 
-## Privacy
+`app/ui/main_window.py`, `shell.py`, `page_base.py`, `page_today.py`,
+`page_tasks.py`, `page_week.py`, `page_assistant.py`, `task_form.py`,
+`theme.py`, `motion.py`, `widgets.py`.
 
-The project is designed to keep core academic task data on the user's device in a local SQLite database. Optional microphone or camera features should only run when enabled by the user and during the relevant activity. See the implementation and release notes for the behavior of each version.
+`app/ui/dashboard.py` and `app/ui/ui_compat.py` were deleted.
 
-## Contributing
+### Keyboard
 
-This is a student project. Contributions, suggestions, and bug reports are welcome. Please open an issue to discuss a substantial change before starting work.
+`Ctrl+1..4` switches screens, `Ctrl+N` opens the task sheet, `Ctrl+K` jumps to
+the assistant, `Ctrl+F` to tasks, `Esc` closes the sheet.
 
-## License
+### What I checked
 
-No license has been selected yet. Until one is added to this repository, all rights are reserved by the project authors.
+Each screen was rendered at 1240×820 in dark and light mode and captured; the
+focus bar, the task sheet, the assistant conversation and the theme switch were
+driven through the real widgets. Not checked: window sizes below the 960×620
+minimum, and the packaged `.exe`.
 
-## Authors
+### Known gaps
+
+- The interface now scales itself (see "Interface scale" below), but a 4K
+  monitor at 200% is only checked by override, not on real hardware.
+- The task sheet is a native `Toplevel`, so it has an OS title bar rather than
+  the app's own chrome.
+
+## This pass — the interface grew up around the plan
+
+The four screens stayed, and the work went into the places where the interface
+had been thin:
+
+- **A fifth screen, Review**, fed by the session history: minutes per day as a
+  seven-bar chart, four headline numbers, the hours you actually work, and
+  planned-versus-finished. It has a real empty state instead of a blank page.
+- **Clock times everywhere.** Today used to say "2 blocks · 1h 30m". Each row
+  now carries its slot (`14:15–15:00`) and the section header the day's span;
+  the hero adds the slot of the next block and "starts in N min" when it is
+  close.
+- **Pause and resume** in the focus card, with a `PAUSED` marker, and the timer
+  pauses itself after four minutes without keyboard or mouse input.
+- **Settings sheet** (`…` in the rail, or `Ctrl+,`): theme, reduced motion,
+  spoken replies (off / answers / everything), reminders, the Windows autostart
+  toggle, "Back up now", and JSON/CSV export and import.
+- **Undo**: `Ctrl+Z` reverses the last create, edit, complete, delete, pin or
+  focus-start, whichever surface made it, and says what it undid in a toast.
+- **Repeat** row in the task sheet, and repeating tasks are labelled in the
+  plan with their date.
+- **Motion control**: `motion.set_active` stops the frame loop while the window
+  is in the background, and `set_reduced` makes every tween land on its final
+  frame so the "reduce motion" setting has no movement at all.
+- The status cards in Review needed a width, so `Card` now accepts one; the
+  "planned versus finished" note was overflowing its card and is sized properly.
+
+### Files added or changed
+
+`page_review.py` and `settings_sheet.py` are new; `shell.py`, `page_today.py`,
+`page_base.py`, `task_form.py`, `widgets.py`, `motion.py` and `main_window.py`
+changed.
+
+### What I checked
+
+`tests/test_ui_smoke.py` builds the real shell in a withdrawn window: every one
+of the five pages, the settings sheet, the task sheet (including the repeat
+row), start/pause/resume/finish on a focus session, undo of a completion and of
+a delete, reminder polling, reduced motion, and the speech-mode preference.
+Every screen was also captured in dark and light at 1240×820 and read over,
+which caught the clipped Review cards and the overflowing summary line.
+
+### Interface scale, done
+
+`app/ui/dpi.py` calls `SetProcessDpiAwareness(2)` before Tk starts, so Windows
+stops resampling the window: glyphs are drawn at the real resolution instead of
+being stretched. Layout stays written at 100% and every pixel constant goes
+through `dpi.px()`, while fonts stay in points so Tk's own scaling keeps them in
+step. The widgets take their size in design pixels and scale themselves (the
+canvas base class does width/height, `Card` adds the radius, `Pill` measures its
+natural width back into design space), so pages needed only their absolute
+`place`/canvas coordinates wrapped.
+
+Settings gained an **Interface scale** row — Auto (follows Windows), 100, 125,
+150, 200 — which re-measures, rebuilds the shell and sizes the window again
+without losing the open page. Verified by overriding the scale at 100, 125 and
+150 in both themes across all five pages, the settings sheet and the task sheet.
+
+Two rendering bugs surfaced while checking and are fixed: `rrect` was a smoothed
+polygon whose edges bowed inward (visible as notches once the scale made them a
+few pixels), so it now traces real quarter arcs; and widgets painted the page
+colour behind their rounded corners, so backgrounds are inherited from the
+parent surface.
