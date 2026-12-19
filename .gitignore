@@ -14,6 +14,7 @@ dist/
 .venv-build/
 /model/*
 !/model/README.txt
+!/model/README
 downloads/
 eggs/
 .eggs/
@@ -30,10 +31,9 @@ share/python-wheels/
 MANIFEST
 
 # PyInstaller
-#   Usually these files are written by a python script from a template
-#   before PyInstaller builds the exe, so as to inject date/other infos into it.
+#   AuraPlan.spec is the hand-written build definition and must stay tracked;
+#   only the manifests PyInstaller generates are ignored.
 *.manifest
-*.spec
 
 # Installer logs
 pip-log.txt
@@ -208,6 +208,19 @@ cython_debug/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
+# Local AuraPlan data
+#   Task databases stay on the user's device; never commit their contents.
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+# The curated demo database ships with the repository.
+!demo/AuraPlan-demo.sqlite3
+profiles.json
+ui.json
+logs/
+*.log
+
 # Ruff stuff:
 .ruff_cache/
 
@@ -221,10 +234,3 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-
-# AuraPlan local files
-*.zip
-*.sqlite3
-*.db
-run_log.txt
-

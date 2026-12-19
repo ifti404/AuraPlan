@@ -48,7 +48,14 @@ try {
             Copy-Item -Path (Join-Path $backup "*") -Destination (Join-Path $Bundle $folder) -Recurse -Force
         }
     }
-    Copy-Item -Path (Join-Path $ProjectRoot "model\*") -Destination (Join-Path $Bundle "model") -Recurse -Force
+    # The optional RNNLM failed to load with the Windows Vosk runtime in the
+    # supplied model. Keep the source intact and omit it from new bundles.
+    $modelSource = Join-Path $ProjectRoot "model"
+    if (Test-Path -LiteralPath $modelSource) {
+        Get-ChildItem -LiteralPath $modelSource -Force |
+            Where-Object { $_.Name -ne "rnnlm" } |
+            Copy-Item -Destination (Join-Path $Bundle "model") -Recurse -Force
+    }
     Set-Content -LiteralPath (Join-Path $Bundle "portable.mode") -Value "AuraPlan portable data mode" -Encoding ascii
     Copy-Item -LiteralPath (Join-Path $ProjectRoot "portable-model-README.txt") -Destination (Join-Path $Bundle "model\README.txt")
     & $BuildPython (Join-Path $ProjectRoot "make_portable_zip.py") $Bundle (Join-Path $ProjectRoot "dist\AuraPlan-portable.zip")

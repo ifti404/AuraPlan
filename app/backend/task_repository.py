@@ -1,14 +1,15 @@
 """Validated CRUD interface for academic tasks; scheduling stays elsewhere."""
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Mapping
 
 from database import DEFAULT_DB_PATH, connection, initialize_database
 from task_model import Task
 
 _FIELDS = {"title", "description", "deadline", "estimated_minutes", "load_level",
-           "status", "scheduled_date"}
+           "status", "scheduled_date", "pinned", "repeat_rule", "repeat_until",
+           "series_id"}
 _STATUSES = {"pending", "in_progress", "completed", "cancelled"}
 
 
@@ -56,46 +57,56 @@ def _validate(data: Mapping[str, Any], *, creating=False) -> dict:
         result["deadline"] = _timestamp(result["deadline"], "deadline")
     if "scheduled_date" in result:
         result["scheduled_date"] = _timestamp(result["scheduled_date"], "scheduled_date", date_only=True)
+    if "pinned" in result:
+        value = result["pinned"]
+        if value not in (True, False, 0, 1):
+            raise ValueError("pinned must be a boolean")
+        result["pinned"] = int(bool(value))
+    if "repeat_rule" in result:
+        from recurrence import normalise
+        result["repeat_rule"] = normalise(result["repeat_rule"])
+    if "repeat_until" in result:
+        result["repeat_until"] = _timestamp(result["repeat_until"], "repeat_until")
+    if "series_id" in result:
+        value = result["series_id"]
+        if value in (None, ""):
+            result["series_id"] = None
+        else:
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError("series_id must be a positive integer")
+            result["series_id"] = int(value)
     return result
 
 
 def _task(row) -> Task | None:
+    keys = row.keys()
     return Task(title=row["title"], deadline=row["deadline"],
                 estimated_minutes=row["estimated_minutes"], description=row["description"],
                 load_level=row["load_level"], status=row["status"], id=row["id"],
-                scheduled_date=row["scheduled_date"])
+                scheduled_date=row["scheduled_date"], pinned=row["pinned"],
+                repeat_rule=row["repeat_rule"] if "repeat_rule" in keys else None,
+                repeat_until=row["repeat_until"] if "repeat_until" in keys else None,
+                series_id=row["series_id"] if "series_id" in keys else None)
 
 
 class TaskRepository:
     """Task CRUD repository. Each operation uses its own short-lived connection."""
     def __init__(self, db_path=DEFAULT_DB_PATH):
         self.db_path = str(db_path)
+        # initialize_database applies schema.sql, which owns the tasks and
+        # study_sessions definitions; no DDL is issued from this layer.
         initialize_database(self.db_path)
-        # Keep behavioral history self-contained in the repository layer so
-        # deployments can add these files without changing the owned schema.sql.
-        with connection(self.db_path) as conn:
-            conn.execute("""CREATE TABLE IF NOT EXISTS study_sessions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
-                energy INTEGER CHECK(energy BETWEEN 1 AND 5),
-                load_level TEXT CHECK(load_level IN ('high', 'medium', 'low')),
-                planned_minutes INTEGER CHECK(planned_minutes >= 0),
-                actual_minutes INTEGER CHECK(actual_minutes >= 0),
-                completed INTEGER CHECK(completed IN (0, 1)),
-                perceived_difficulty INTEGER CHECK(perceived_difficulty BETWEEN 1 AND 5),
-                interrupted INTEGER CHECK(interrupted IN (0, 1)),
-                started_at TEXT,
-                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            )""")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_study_sessions_task ON study_sessions(task_id)")
 
-    def create_task(self, *, title: str, deadline: str, estimated_minutes: int,
+    def create_task(self, *, title: str, deadline: str | None = None, estimated_minutes: int,
                     description: str = "", load_level: str = "high",
-                    status: str = "pending", scheduled_date=None) -> Task:
+                    status: str = "pending", scheduled_date=None, pinned: int = 0,
+                    repeat_rule=None, repeat_until=None, series_id=None) -> Task:
         data = _validate({"title": title, "description": description,
                           "deadline": deadline, "estimated_minutes": estimated_minutes,
                           "load_level": load_level, "status": status,
-                          "scheduled_date": scheduled_date}, creating=True)
+                          "scheduled_date": scheduled_date, "pinned": pinned,
+                          "repeat_rule": repeat_rule, "repeat_until": repeat_until,
+                          "series_id": series_id}, creating=True)
         columns = list(data)
         marks = ", ".join("?" for _ in columns)
         with connection(self.db_path) as conn:
@@ -125,7 +136,10 @@ class TaskRepository:
         data = _validate(changes)
         if not data:
             return self.get_task(task_id)
-        data["updated_at"] = datetime.now().astimezone().isoformat()
+        # created_at is written by SQLite as UTC with a trailing Z; keep
+        # updated_at in the same shape so stored rows never mix time zones.
+        data["updated_at"] = (datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+                              + "Z")
         assignments = ", ".join(f"{field} = ?" for field in data)
         with connection(self.db_path) as conn:
             cur = conn.execute(f"UPDATE tasks SET {assignments} WHERE id = ?",

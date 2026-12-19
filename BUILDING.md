@@ -23,12 +23,37 @@ Data directory instead.
 
 ## Vosk voice model
 
-The build intentionally does not download or bundle a Vosk model. Models are
-large and licensed independently. Extract the model into `model\` beside
-`AuraPlan.exe`, so the folder contains `am\final.mdl`, `conf\model.conf`, and
-`graph\HCLG.fst`. The ZIP includes a `model\README.txt` with the same layout.
-If the folder is empty, the planner still opens and voice input reports as
-unavailable until a valid model is added.
+A Vosk model is not downloaded by the build, and its licence is separate from
+AuraPlan's. The build copies the project's `model\` folder into the bundle,
+omitting the optional `rnnlm\` directory from the source model because it
+failed to load with the Windows Vosk runtime during testing. Existing bundle
+models are preserved during rebuilds, including any previously installed
+`rnnlm\` directory. Use a clean output folder to omit that directory too.
+With a valid model, the
+folder then contains `am\final.mdl`, `conf\model.conf`, and either
+`graph\HCLG.fst` or both `graph\HCLr.fst` and `graph\Gr.fst`.
+Model files are stored, not deflated, in the archive, which keeps packaging
+fast but makes the ZIP roughly the size of the model (about 2.8 GB with the
+full English model).
+
+Without a model in `model\`, the bundle keeps only `model\README.txt`, the
+planner still opens, and voice input reports as unavailable until a valid model
+is added beside `AuraPlan.exe`.
+
+## Checking voice in a packaged build
+
+Run the self-check on the built bundle before distributing it:
+
+```powershell
+.\dist\AuraPlan\AuraPlan.exe --voice-check
+```
+
+It opens the first profile with the window's own startup path (offscreen), waits
+for the background model load, and builds a Vosk recognizer from the model the
+window ended up with. Every step is written to `data\logs\auraplan.log` as a
+`VOICE CHECK` line, and the command exits 0 when voice is ready or 1 with the
+reason when it is not. It needs no microphone or visible window, so it can run
+unattended; extracting the ZIP first is enough to check a release.
 
 The produced app is Windows x64. Rebuild on the target operating system for
 macOS or Linux.

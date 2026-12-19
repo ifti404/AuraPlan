@@ -1,7 +1,12 @@
-
-customtkinter
-Pillow
-opencv-python
-vosk
-sounddevice
-PyAudio
+# Runtime dependencies for AuraPlan.
+#
+#   python -m pip install -r requirements.txt
+#
+# Use Python 3.12 (64-bit) on Windows: vosk and PyAudio publish wheels for it.
+# The interface is drawn with PyQt6; the operating system's DPI scaling is used
+# automatically and the Interface scale setting applies an extra zoom on top.
+# Voice is optional: without a Vosk model AuraPlan still starts and reports
+# voice as unavailable instead of failing.
+PyQt6>=6.7,<7
+vosk>=0.3.45,<0.4
+PyAudio>=0.2.14,<0.3
