@@ -1,197 +1,239 @@
-# Beta — interface
+<div align="center">
 
-## Frontend polish — requested palette and typography
+<img src="app/assets/icons/main%20icon.png" width="88" alt="AuraPlan icon">
 
-Applied a consistent soft-green and forest-green design across the Qt interface.
-The light theme now uses the requested `#E8F5E9`, `#A5D6A7`, `#66BB6A`, and
-`#1B5E20` colors and is the first-run default. The dark theme uses the same
-green identity with dark surfaces. Cards, task rows, navigation,
-buttons, selection states, charts, focus indicators, and form controls all read
-from the shared theme tokens, so the change reaches every screen together.
+# AuraPlan
 
-The global typeface now prefers DM Sans, then Geist Sans, with Segoe UI and the
-system sans-serif as fallbacks. This keeps the interface readable on Windows
-installations without either display font.
+**An offline study planner that tells you what to work on next — then times the work.**
 
-### Files included for merge
+Plan around real deadlines, effort and energy. Focus with a timer that notices when you
+walk away. See what the week actually looked like, not what you hoped it would.
 
-`files/theme.py` contains the color tokens, font selection, and shared styles.
-`files/main_window.py` selects the warm light theme for a fresh profile. The
-rest of `files/` is the current `app/ui` source snapshot and can be copied into
-the corresponding `app/ui` paths when integrating this frontend work.
+[![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![PyQt6](https://img.shields.io/badge/Interface-PyQt6-41CD52?logo=qt&logoColor=white)](https://www.riverbankcomputing.com/software/pyqt/)
+[![SQLite](https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&logoColor=white)](https://sqlite.org/)
+[![Offline](https://img.shields.io/badge/Network-none%20required-2E7D32)](#privacy)
+[![Tests](https://img.shields.io/badge/tests-unittest-2E7D32)](#tests)
+[![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)](#quick-start)
 
-### Change report
+[Quick start](#quick-start) · [Screens](#screens) · [Features](#what-it-does) · [Demo data](#demo-database) · [Docs](#documentation)
 
-- Replaced blue light and dark accents with the requested green-and-cream system.
-- Changed the fresh-install appearance from dark to the requested light palette.
-- Standardized font selection with DM Sans and Geist Sans fallbacks.
-- Kept theme-driven component styling so buttons, boxes, fields, charts, and
-  navigation stay aligned when switching themes.
+</div>
 
-## Frontend bug and glitch fixes
+---
 
-- Routed microphone worker updates through Qt signals so listening state,
-  partial transcripts, and final results update widgets on the GUI thread.
-- Removed the assistant welcome card after the first command and retained the
-  chat history when the theme or interface scale rebuilds the shell.
-- Converted stored timezone-aware deadlines to local time for editing and
-  deadline labels, preventing edits from silently shifting a task's due time.
-- Updated the task editor's deadline caption immediately when the calendar
-  selection changes.
-- Made Reduce motion stop the assistant orb loop and toast fades, including an
-  animation that is already running when the setting changes.
-- Added keyboard tab focus, visible focus styling, accessible names, and
-  Enter/Space activation for task rows and task completion controls.
-- Made the main window, profile picker, task editor, and settings sheet respect
-  available screen geometry at large interface scales.
-- Reflowed Today and task editor controls on narrower screens, and elided task
-  titles to the row's actual available width.
-- Kept toast messages inside narrow windows and resized their height after
-  wrapping to avoid clipped text.
-- Matched Today clock slots to planned tasks by task ID, and attached the
-  initial page body to its scroll area to avoid an orphaned widget.
+## Screens
 
-### Files changed for this pass
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/today.png" alt="Today: one block at a time, study budget and energy"><br><sub><b>Today</b> — the next block, the time it takes, and one button to start.</sub></td>
+<td width="50%"><img src="docs/screenshots/week.png" alt="Week: seven days with study meters and per-day blocks"><br><sub><b>Week</b> — what fits each day, and what cannot fit before its deadline.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/tasks.png" alt="Tasks: every task with load, estimate and deadline"><br><sub><b>Tasks</b> — every task, searchable, with load, estimate and due date.</sub></td>
+<td width="50%"><img src="docs/screenshots/review.png" alt="Review: minutes per day, best hours and finished work"><br><sub><b>Review</b> — minutes per day, your best hours, and planned versus finished.</sub></td>
+</tr>
+</table>
 
-`main_window.py`, `page_assistant.py`, `page_base.py`, `page_today.py`,
-`settings_sheet.py`, `shell.py`, `task_form.py`, `theme.py`, and `widgets.py`.
-The `files/` directory is refreshed from the current `app/ui` source.
+<div align="center">
+<img src="docs/screenshots/assistant.png" width="760" alt="Assistant: offline voice and typed commands"><br>
+<sub><b>Assistant</b> — add, finish, pin and find tasks by voice or typing, fully offline.</sub>
+</div>
 
-Owner of `app/ui`: the window shell, the four screens, the task sheet, and the
-design/animation system behind them.
+## What it does
 
-## This pass — the interface was rebuilt from scratch
+### Plan the work
+- **Deadline-aware scheduling** — tasks are ranked by urgency, effort and your current
+  energy, then placed into real clock times (`14:05–14:50`, not “45 minutes”).
+- **A week that admits the truth** — the next seven days are planned together, and work
+  that cannot fit before its deadline is flagged instead of silently dropped.
+- **Repeating tasks** — daily, weekdays, weekly or monthly; the next two weeks create
+  themselves when the app opens.
+- **Pinning and splitting** — keep an important task at the front, and let long work
+  continue across days.
 
-The old UI was a stack of CustomTkinter panels: stat tiles, an "PLAN SETTINGS"
-box with six controls, dense uppercase headings and one-line task cards packed
-with numbers. It also felt static, because nothing moved unless a widget was
-clicked.
+### Focus on one thing
+- **A real focus timer** — pause, resume, and automatic pause after four idle minutes.
+- **Honest records** — a sitting shorter than a minute is not counted, and minutes are
+  floored, never rounded up, so the streak means something.
+- **Session history** — every sitting stores length, energy, load and whether it finished.
 
-**The tech stack did not change** (Python + Tk, still one `python main.py`, still
-offline), but the UI layer was replaced: every surface is now drawn on a Tk
-`Canvas` at 60 fps by a small tween engine. CustomTkinter is no longer imported
-anywhere, so it was removed from `requirements.txt`.
+### Learn from the week
+- **Review screen** — minutes per day, sessions, average sitting, best hours and how much
+  of the plan became finished work.
+- **Local patterns** — once a few sessions exist, AuraPlan points out what you actually
+  finish when energy is low.
 
-### What is on screen now
+### Stay in flow
+- **Undo anything** — including a change the assistant made with your voice.
+- **Profiles** — separate local workspaces on one computer, with a profile picker.
+- **Reminders** — due dates and the next block, while the app is open.
+- **Light and dark themes**, reduced motion, and an interface scale from Auto to 200%.
+- **Your own icon pack** — supported PNGs in `app/assets/icons` can be replaced
+  to customize the interface.
 
-| Screen | What it shows |
+## Quick start
+
+AuraPlan is a local desktop app for **Windows** (Python 3.12, 64-bit, recommended).
+
+```powershell
+git clone https://github.com/ifti404/AuraPlan.git
+cd AuraPlan
+
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+
+python main.py
+```
+
+Data is created on first run at `app/backend/auraplan.sqlite3`.
+
+> **No voice model?** AuraPlan still starts. The assistant keeps working by typing, and
+> the only missing piece is the microphone. See [Voice](#voice-optional).
+
+## Voice (optional)
+
+Recognition is offline through [Vosk](https://alphacephei.com/vosk/) and needs a model
+that is too large for the repository.
+
+1. Download an English model from [alphacephei.com/vosk/models](https://alphacephei.com/vosk/models)
+   (`vosk-model-small-en-us` is enough).
+2. Extract it and rename the folder to `model`, so these exist in the project root:
+   `model/am/final.mdl`, `model/conf/model.conf`, and either
+   `model/graph/HCLG.fst` or both `model/graph/HCLr.fst` and
+   `model/graph/Gr.fst`.
+3. Restart AuraPlan. The model loads in the background; the orb becomes active when ready.
+
+If the supplied full model fails to load on Windows, try a copy without its
+optional `rnnlm` directory. The portable build omits this directory from the
+source model because it failed to load with the Windows Vosk runtime in testing.
+
+Try saying — or typing — any of these:
+
+```text
+add essay tomorrow for 90 minutes
+finish chemistry lab
+what's next?
+i have two hours
+```
+
+Replies are spoken through the voice already installed on Windows. Settings controls
+whether AuraPlan is silent, answers only, or speaks everything.
+
+## Demo database
+
+Want to see a lived-in plan instead of an empty one? A ready-made database ships in
+[`demo/AuraPlan-demo.sqlite3`](demo/AuraPlan-demo.sqlite3):
+
+- 108 tasks across pending, in-progress, completed and cancelled, with notes and pins
+- six repeating series (daily, weekdays, weekly) and a cancelled-task sample
+- 145 focus sessions over ten weeks, a 15-day current streak and 113 hours studied
+
+The dates are anchored to the day the database was built, so the plan, the streak
+and the review charts look current when you open them.
+
+To use it, close AuraPlan and copy it over the source-run database (back yours up first):
+
+```powershell
+copy demo\AuraPlan-demo.sqlite3 app\backend\auraplan.sqlite3
+```
+
+For the portable build, copy it to `data\auraplan.sqlite3` beside `AuraPlan.exe`.
+The demo is a normal AuraPlan database: nothing is special-cased.
+
+## Keyboard shortcuts
+
+| Keys | Action |
 | --- | --- |
-| **Today** | Greeting + one number line (open, minutes studied, streak). One hero card: progress ring, the next block, *Start focus* / *Done*, and the only two settings (study time, energy) as small inline controls. One short line if work will not fit, with a single **+30 min** action. The day's plan as quiet rows. |
-| **Week** | A seven-day strip with animated bars, then one card per day with only the work on it. |
-| **Tasks** | Search and All/Open/Done filter at the top, then plain rows. Completion is a circle on the left; everything else lives in the task sheet. |
-| **Assistant** | A breathing mic orb, the conversation, three suggestion chips, and one input row. |
+| `Ctrl+1` … `Ctrl+5` | Today · Week · Tasks · Review · Assistant |
+| `Ctrl+N` | New task |
+| `Ctrl+K` | Assistant |
+| `Ctrl+F` | Tasks |
+| `Ctrl+Z` | Undo the last change |
+| `Ctrl+,` | Settings |
 
-Removed: stat tiles, the deadline banner list, "QUICK CAPTURE", "PLAN SETTINGS",
-"YOUR PATTERNS" banner, per-row button clusters, the theme image icon, and the
-dashboard's 800-line view renderer.
+## Your data
 
-### Motion
+Everything is local. There is no account, no cloud AI and no network call.
 
-`motion.py` is one animator per window with a single 16 ms loop; widgets register
-tweens and are silently dropped when destroyed. It drives:
+| Run | Database |
+| --- | --- |
+| From source | `app/backend/auraplan.sqlite3` |
+| Installed build | `%LOCALAPPDATA%\AuraPlan\auraplan.sqlite3` |
+| Portable build | `data\auraplan.sqlite3` beside `AuraPlan.exe` |
 
-- a 900 ms ring sweep and count on open, bars that grow from the baseline;
-- hover fade and 1 px press feedback on every button, hover lift on cards;
-- a rail selection that slides, pages that slide in from 22 px;
-- rows that rise into place with a small stagger, toasts that slide up;
-- the focus dot pulsing, the assistant orb breathing/pulsing with the mic level.
+A daily backup is written to `backups/` beside the database and the last seven are kept.
+Settings can also export JSON (every field) or CSV, import it back, and start AuraPlan
+with Windows.
 
-### Design system
+## Technology
 
-`theme.py` holds two palettes (dark default, warm paper light), one type scale
-and spacing/radius tokens. `widgets.py` is the kit: rounded card, pill button,
-icon (drawn from lines, no image assets), ring, bar, segmented control, stepper,
-text field, checkbox, mini calendar, toast and a scroll area with a slim
-indicator. All state (theme, minutes, energy, speech) is remembered in
-`ui.json` through `preferences.py`.
+| Layer | Choice |
+| --- | --- |
+| Language | Python 3.12 |
+| Interface | PyQt6 widgets, QSS theming, automatic HiDPI plus an extra interface scale |
+| Storage | SQLite (`tasks`, `study_sessions`; schema version 3 with migrations) |
+| Scheduling | Deterministic local rules — no model, no service |
+| Voice | Vosk for recognition, Windows `System.Speech` for spoken replies |
 
-### Files
+## Project structure
 
-`app/ui/main_window.py`, `shell.py`, `page_base.py`, `page_today.py`,
-`page_tasks.py`, `page_week.py`, `page_assistant.py`, `task_form.py`,
-`theme.py`, `motion.py`, `widgets.py`.
+```text
+AuraPlan/
+├─ main.py                  entry point, logging and crash hooks
+├─ app/
+│  ├─ backend/              tasks, scheduler, planner, insights, storage, backup
+│  ├─ ui/                   shell, five screens, widgets, theme, icons, task form
+│  ├─ voices/               assistant, speech output, microphone input
+│  └─ assets/icons/         replaceable icon pack and app icon
+├─ demo/                    filled demo database
+├─ docs/screenshots/        the images in this README
+├─ tests/                   unit and headless-UI tests
+├─ FAQ.md                   every behaviour explained in depth
+└─ PROJECT_GUIDE.md         architecture, decisions and editor notes
+```
 
-`app/ui/dashboard.py` and `app/ui/ui_compat.py` were deleted.
+## Tests
 
-### Keyboard
+```powershell
+python -m unittest discover -s tests
+```
 
-`Ctrl+1..4` switches screens, `Ctrl+N` opens the task sheet, `Ctrl+K` jumps to
-the assistant, `Ctrl+F` to tasks, `Esc` closes the sheet.
+Tests cover storage and migrations, classification, priority, scheduling, the week
+planner, recurrence, reminders, focus state, history/undo, backups and transfer, the
+assistant commands, insights, and every screen and sheet built headlessly.
 
-### What I checked
+## Build a portable app
 
-Each screen was rendered at 1240×820 in dark and light mode and captured; the
-focus bar, the task sheet, the assistant conversation and the theme switch were
-driven through the real widgets. Not checked: window sizes below the 960×620
-minimum, and the packaged `.exe`.
+```powershell
+python -m pip install -r requirements-build.txt
+powershell -ExecutionPolicy Bypass -File build_windows.ps1
+```
 
-### Known gaps
+`dist\AuraPlan\AuraPlan.exe` runs without Python installed. `make_portable_zip.py` packs
+the folder for a USB stick; the portable build stores its data in `data\` beside the exe.
+See [BUILDING.md](BUILDING.md) for the full checklist, including the voice model.
 
-- The interface now scales itself (see "Interface scale" below), but a 4K
-  monitor at 200% is only checked by override, not on real hardware.
-- The task sheet is a native `Toplevel`, so it has an OS title bar rather than
-  the app's own chrome.
+## Documentation
 
-## This pass — the interface grew up around the plan
+- **[FAQ.md](FAQ.md)** — planning maths, focus rules, voice commands, storage, packaging.
+- **[PROJECT_GUIDE.md](PROJECT_GUIDE.md)** — architecture and design decisions.
+- **[app/assets/icons/README.md](app/assets/icons/README.md)** — how the icon pack works.
 
-The four screens stayed, and the work went into the places where the interface
-had been thin:
+## Privacy
 
-- **A fifth screen, Review**, fed by the session history: minutes per day as a
-  seven-bar chart, four headline numbers, the hours you actually work, and
-  planned-versus-finished. It has a real empty state instead of a blank page.
-- **Clock times everywhere.** Today used to say "2 blocks · 1h 30m". Each row
-  now carries its slot (`14:15–15:00`) and the section header the day's span;
-  the hero adds the slot of the next block and "starts in N min" when it is
-  close.
-- **Pause and resume** in the focus card, with a `PAUSED` marker, and the timer
-  pauses itself after four minutes without keyboard or mouse input.
-- **Settings sheet** (`…` in the rail, or `Ctrl+,`): theme, reduced motion,
-  spoken replies (off / answers / everything), reminders, the Windows autostart
-  toggle, "Back up now", and JSON/CSV export and import.
-- **Undo**: `Ctrl+Z` reverses the last create, edit, complete, delete, pin or
-  focus-start, whichever surface made it, and says what it undid in a toast.
-- **Repeat** row in the task sheet, and repeating tasks are labelled in the
-  plan with their date.
-- **Motion control**: `motion.set_active` stops the frame loop while the window
-  is in the background, and `set_reduced` makes every tween land on its final
-  frame so the "reduce motion" setting has no movement at all.
-- The status cards in Review needed a width, so `Card` now accepts one; the
-  "planned versus finished" note was overflowing its card and is sized properly.
+AuraPlan never sends task data anywhere. Speech recognition and speech output run on the
+device; the only optional download is the Vosk model you install yourself.
 
-### Files added or changed
+## Contributing
 
-`page_review.py` and `settings_sheet.py` are new; `shell.py`, `page_today.py`,
-`page_base.py`, `task_form.py`, `widgets.py`, `motion.py` and `main_window.py`
-changed.
+Bug reports and suggestions are welcome — please open an issue before a substantial
+change. Keep the test suite green and run the app at least once on Windows.
 
-### What I checked
+## License
 
-`tests/test_ui_smoke.py` builds the real shell in a withdrawn window: every one
-of the five pages, the settings sheet, the task sheet (including the repeat
-row), start/pause/resume/finish on a focus session, undo of a completion and of
-a delete, reminder polling, reduced motion, and the speech-mode preference.
-Every screen was also captured in dark and light at 1240×820 and read over,
-which caught the clipped Review cards and the overflowing summary line.
+No license has been selected yet. Until one is added, all rights are reserved by the
+project authors.
 
-### Interface scale, done
-
-`app/ui/dpi.py` calls `SetProcessDpiAwareness(2)` before Tk starts, so Windows
-stops resampling the window: glyphs are drawn at the real resolution instead of
-being stretched. Layout stays written at 100% and every pixel constant goes
-through `dpi.px()`, while fonts stay in points so Tk's own scaling keeps them in
-step. The widgets take their size in design pixels and scale themselves (the
-canvas base class does width/height, `Card` adds the radius, `Pill` measures its
-natural width back into design space), so pages needed only their absolute
-`place`/canvas coordinates wrapped.
-
-Settings gained an **Interface scale** row — Auto (follows Windows), 100, 125,
-150, 200 — which re-measures, rebuilds the shell and sizes the window again
-without losing the open page. Verified by overriding the scale at 100, 125 and
-150 in both themes across all five pages, the settings sheet and the task sheet.
-
-Two rendering bugs surfaced while checking and are fixed: `rrect` was a smoothed
-polygon whose edges bowed inward (visible as notches once the scale made them a
-few pixels), so it now traces real quarter arcs; and widgets painted the page
-colour behind their rounded corners, so backgrounds are inherited from the
-parent surface.
+<div align="center"><sub>Built with Python, PyQt6 and SQLite. Your plan stays on your computer.</sub></div>

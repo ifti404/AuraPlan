@@ -7,13 +7,9 @@ datas = [
     (str(project / "app" / "backend" / "schema.sql"), "app/backend"),
     (str(project / "app" / "assets" / "icons"), "app/assets/icons"),
 ]
-datas += collect_data_files("customtkinter")
 binaries = collect_dynamic_libs("vosk")
-hiddenimports = (
-    collect_submodules("customtkinter")
-    + collect_submodules("vosk")
-    + ["_cffi_backend", "pyaudio", "sounddevice"]
-)
+hiddenimports = (collect_submodules("vosk") + ["_cffi_backend", "pyaudio"]
+                 + ["PyQt6", "PyQt6.QtCore", "PyQt6.QtGui", "PyQt6.QtWidgets"])
 
 a = Analysis(
     [str(project / "main.py")],
@@ -21,6 +17,7 @@ a = Analysis(
         str(project),
         str(project / "app" / "ui"),
         str(project / "app" / "backend"),
+        str(project / "app" / "voices"),
     ],
     binaries=binaries,
     datas=datas,
@@ -49,7 +46,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=str(project / "app" / "assets" / "icons" / "auraplan.ico"),
+    icon=str(project / "app" / "assets" / "icons" / "main icon.ico"),
 )
 coll = COLLECT(
     exe,

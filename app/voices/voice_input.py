@@ -12,12 +12,15 @@ import time
 from pathlib import Path
 from typing import Any
 
+DEFAULT_CHUNK_SIZE = 4_000
+
 
 class VoiceInput:
     """Capture microphone audio and transcribe it locally with Vosk."""
 
     def __init__(self, model_path: str | Path = "model", sample_rate: int = 16_000,
-                 device_index: int | None = None, chunk_size: int = 4_000) -> None:
+                 device_index: int | None = None,
+                 chunk_size: int = DEFAULT_CHUNK_SIZE) -> None:
         self.model_path = Path(model_path)
         self.sample_rate = sample_rate
         self.device_index = device_index
@@ -46,6 +49,11 @@ class VoiceInput:
                 f"Could not load the Vosk model at {self.model_path.resolve()}. "
                 "Check that it was fully extracted and matches your platform."
             ) from exc
+        # Recorded next to the database so a packaged build can be checked after
+        # the fact: this line means libvosk accepted the bundled folder.
+        from diagnostics import get_logger
+        get_logger("voice").info("Vosk model loaded from %s",
+                                 self.model_path.resolve())
 
     @staticmethod
     def list_input_devices() -> list[dict[str, Any]]:
@@ -72,69 +80,111 @@ class VoiceInput:
         finally:
             audio.terminate()
 
-    def listen(self, timeout: float | None = None) -> None:
-        """Continuously print phrases until Ctrl+C or the optional timeout."""
+    def open_stream(self):
+        """Open the microphone and return ``(audio, stream)``.
+
+        The caller owns both objects and must pass them to :meth:`close_stream`.
+        The single error message for a blocked or unsupported device lives here
+        so the CLI and the GUI report the same thing.
+        """
         try:
             import pyaudio
-            from vosk import KaldiRecognizer
         except ImportError as exc:
             raise RuntimeError(
-                "PyAudio or Vosk is not installed. "
-                "Run: python -m pip install -r requirements.txt"
+                "PyAudio is not installed. Run: python -m pip install -r requirements.txt"
             ) from exc
+        audio = pyaudio.PyAudio()
+        try:
+            stream = audio.open(
+                format=pyaudio.paInt16, channels=1, rate=self.sample_rate,
+                input=True, input_device_index=self.device_index,
+                frames_per_buffer=self.chunk_size,
+            )
+        except Exception as exc:
+            audio.terminate()
+            hint = f" (device index {self.device_index})" if self.device_index is not None else ""
+            raise RuntimeError(
+                f"Could not open microphone{hint} at {self.sample_rate} Hz. "
+                "Run with --list-devices, check microphone permissions, and "
+                "try a supported sample rate."
+            ) from exc
+        return audio, stream
+
+    @staticmethod
+    def close_stream(audio, stream) -> None:
+        """Release a stream returned by :meth:`open_stream`."""
+        try:
+            if stream is not None:
+                if stream.is_active():
+                    stream.stop_stream()
+                stream.close()
+        finally:
+            if audio is not None:
+                audio.terminate()
+
+    def transcribe(self, stream, *, stop_event=None, timeout: float | None = None,
+                   on_phrase=None, on_partial=None) -> str:
+        """Read audio from ``stream`` until stopped, timed out, or interrupted.
+
+        ``stop_event`` is a ``threading.Event`` the GUI sets when the user
+        presses Stop. ``on_phrase`` receives each finished phrase and
+        ``on_partial`` the in-progress hypothesis. Returns the joined text.
+        """
+        from vosk import KaldiRecognizer
         if timeout is not None and timeout <= 0:
             raise ValueError("timeout must be greater than zero or None.")
-
-        audio = pyaudio.PyAudio()
-        stream = None
         recognizer = KaldiRecognizer(self.model, float(self.sample_rate))
         started_at = time.monotonic()
+        phrases: list[str] = []
         try:
-            try:
-                stream = audio.open(
-                    format=pyaudio.paInt16, channels=1, rate=self.sample_rate,
-                    input=True, input_device_index=self.device_index,
-                    frames_per_buffer=self.chunk_size,
-                )
-            except Exception as exc:
-                hint = f" (device index {self.device_index})" if self.device_index is not None else ""
-                raise RuntimeError(
-                    f"Could not open microphone{hint} at {self.sample_rate} Hz. "
-                    "Run with --list-devices, check microphone permissions, and "
-                    "try a supported sample rate."
-                ) from exc
-
-            print("[VoiceInput] Listening... Press Ctrl+C to stop.")
-            while timeout is None or time.monotonic() - started_at < timeout:
+            while not (stop_event is not None and stop_event.is_set()):
+                if timeout is not None and time.monotonic() - started_at >= timeout:
+                    break
                 try:
                     data = stream.read(self.chunk_size, exception_on_overflow=False)
                 except Exception as exc:
+                    if stop_event is not None and stop_event.is_set():
+                        break
                     raise RuntimeError(f"Could not read microphone audio: {exc}") from exc
                 if recognizer.AcceptWaveform(data):
-                    text = json.loads(recognizer.Result()).get("text", "").strip()
-                    if text:
-                        print(f"[VoiceInput] Recognized: {text}")
-                        continue
-
-            # Preserve speech that did not yet trigger Vosk's endpoint detector.
-            text = json.loads(recognizer.FinalResult()).get("text", "").strip()
-            if text:
-                print(f"[VoiceInput] Recognized: {text}")
-            else:
-                print("[VoiceInput] No speech recognized.")
-            return text
+                    phrase = json.loads(recognizer.Result()).get("text", "").strip()
+                    if phrase:
+                        phrases.append(phrase)
+                        if on_phrase is not None:
+                            on_phrase(phrase)
+                elif on_partial is not None:
+                    partial = json.loads(recognizer.PartialResult()).get("partial", "").strip()
+                    if partial:
+                        on_partial(partial)
         except KeyboardInterrupt:
-            text = json.loads(recognizer.FinalResult()).get("text", "").strip()
-            print(f"\n[VoiceInput] Recognized: {text}" if text else "\n[VoiceInput] Listening stopped.")
-            return text
+            pass
+        # Preserve speech that did not yet trigger Vosk's endpoint detector.
+        final_phrase = json.loads(recognizer.FinalResult()).get("text", "").strip()
+        if final_phrase:
+            phrases.append(final_phrase)
+            if on_phrase is not None:
+                on_phrase(final_phrase)
+        return " ".join(phrases).strip()
+
+    def listen(self, timeout: float | None = None) -> str:
+        """Continuously print phrases until Ctrl+C or the optional timeout."""
+        if timeout is not None and timeout <= 0:
+            raise ValueError("timeout must be greater than zero or None.")
+        audio, stream = self.open_stream()
+        print("[VoiceInput] Listening... Press Ctrl+C to stop.")
+        spoken: list[str] = []
+
+        def report(phrase):
+            spoken.append(phrase)
+            print(f"[VoiceInput] Recognized: {phrase}")
+
+        try:
+            text = self.transcribe(stream, timeout=timeout, on_phrase=report)
         finally:
-            if stream is not None:
-                try:
-                    if stream.is_active():
-                        stream.stop_stream()
-                finally:
-                    stream.close()
-            audio.terminate()
+            self.close_stream(audio, stream)
+        if not spoken and not text:
+            print("[VoiceInput] No speech recognized.")
+        return text
 
 
 def main() -> int:
