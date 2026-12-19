@@ -75,6 +75,8 @@ walk away. See what the week actually looked like, not what you hoped it would.
 ## Quick start
 
 AuraPlan is a local desktop app for **Windows** (Python 3.12, 64-bit, recommended).
+For the source ZIP, extract it and open PowerShell in the extracted `AuraPlan`
+folder. Then run the commands below starting with `python -m venv .venv`.
 
 ```powershell
 git clone https://github.com/ifti404/AuraPlan.git
@@ -91,6 +93,13 @@ Data is created on first run at `app/backend/auraplan.sqlite3`.
 
 > **No voice model?** AuraPlan still starts. The assistant keeps working by typing, and
 > the only missing piece is the microphone. See [Voice](#voice-optional).
+
+## Login and profiles
+
+AuraPlan uses local profiles and requires no username or password. On startup,
+select **Default** in the profile picker or create a profile with your name.
+Each profile has its own local workspace. No account or internet connection is
+required to open it.
 
 ## Voice (optional)
 
