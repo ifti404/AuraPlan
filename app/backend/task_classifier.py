@@ -6,7 +6,7 @@ from typing import Iterable
 
 HIGH_LOAD_KEYWORDS = frozenset({
     "essay", "research", "analysis", "analyze", "proof", "derivation", "exam",
-    "study", "programming", "coding", "design", "presentation", "project",
+    "study for", "programming", "coding", "design", "presentation", "project",
     "thesis", "report", "problem set", "calculus", "reading comprehension",
     "assignment", "homework", "lab", "algorithm", "debug", "solve", "write",
     "draft", "outline", "revise", "memorize", "chapter", "practice problems",
@@ -19,7 +19,7 @@ LOW_LOAD_KEYWORDS = frozenset({
     "download", "register", "book", "reply",
 })
 MEDIUM_LOAD_KEYWORDS = frozenset({
-    "read", "summarize", "summary", "practice", "prepare", "worksheet",
+    "read", "study", "summarize", "summary", "practice", "prepare", "worksheet",
     "take notes", "study guide", "discussion", "language exercise",
 })
 # Long blocks of work with no keyword evidence are probably demanding.
@@ -28,15 +28,56 @@ LONG_TASK_MINUTES = 90
 _WORD = re.compile(r"[\w]+(?:['’-][\w]+)*", re.UNICODE)
 
 
+def _normalized(text: str) -> str:
+    return " ".join(_WORD.findall(str(text).casefold()))
+
+
 def _matches(text: str, keywords: Iterable[str]) -> set[str]:
     """Whole-word/phrase matches; a plural ``s`` is tolerated (essay/essays)."""
-    normalized = " ".join(_WORD.findall(text.casefold()))
+    normalized = _normalized(text)
     found = set()
     for keyword in keywords:
-        phrase = " ".join(_WORD.findall(keyword.casefold()))
+        phrase = _normalized(keyword)
         if phrase and re.search(rf"(?<!\w){re.escape(phrase)}(?:e?s)?(?!\w)", normalized):
             found.add(keyword)
     return found
+
+
+def _suppress_contained(matches: dict[str, set[str]]) -> dict[str, set[str]]:
+    """Drop a matched keyword when a longer matched phrase already contains it.
+
+    Without this, "study" (high) and "study guide" (medium) can both match a
+    title, and the shorter, more generic keyword would decide the result. The
+    longer phrase is the more specific evidence, so it wins; a keyword that is
+    only contained in a phrase of the *same* level is dropped too, so it is not
+    counted twice.
+    """
+    phrases = {name: {keyword: _normalized(keyword) for keyword in keywords}
+               for name, keywords in matches.items()}
+    every_phrase = [phrase for group in phrases.values() for phrase in group.values()]
+    kept: dict[str, set[str]] = {name: set() for name in matches}
+    for name, group in phrases.items():
+        for keyword, phrase in group.items():
+            contained = any(
+                other != phrase and f" {phrase} " in f" {other} "
+                for other in every_phrase
+            )
+            if not contained:
+                kept[name].add(keyword)
+    return kept
+
+
+def _weight(matches: set[str]) -> int:
+    """Single words weigh 1; matched phrases weigh 2 because they are specific."""
+    return sum(2 if " " in keyword else 1 for keyword in matches)
+
+
+def _evidence(text: str, high_set, low_set, medium_set) -> dict[str, set[str]]:
+    return _suppress_contained({
+        "high": _matches(text, high_set),
+        "low": _matches(text, low_set),
+        "medium": _matches(text, medium_set),
+    })
 
 
 def classify_task_detail(title: str, description: str = "", *, estimated_minutes=None,
@@ -50,13 +91,13 @@ def classify_task_detail(title: str, description: str = "", *, estimated_minutes
         raise ValueError("default must be 'high', 'medium', or 'low'")
     high_set = HIGH_LOAD_KEYWORDS | frozenset(high_keywords or ())
     low_set = LOW_LOAD_KEYWORDS | frozenset(low_keywords or ())
-    t_high, t_low = _matches(title or "", high_set), _matches(title or "", low_set)
-    d_high, d_low = _matches(description or "", high_set), _matches(description or "", low_set)
-    high_w = 2 * len(t_high) + len(d_high - t_high)
-    low_w = 2 * len(t_low) + len(d_low - t_low)
-    t_medium = _matches(title or "", MEDIUM_LOAD_KEYWORDS)
-    d_medium = _matches(description or "", MEDIUM_LOAD_KEYWORDS)
-    medium_w = 2 * len(t_medium) + len(d_medium - t_medium)
+    t = _evidence(title or "", high_set, low_set, MEDIUM_LOAD_KEYWORDS)
+    d = _evidence(description or "", high_set, low_set, MEDIUM_LOAD_KEYWORDS)
+    t_high, t_low, t_medium = t["high"], t["low"], t["medium"]
+    d_high, d_low, d_medium = d["high"], d["low"], d["medium"]
+    high_w = 2 * _weight(t_high) + _weight(d_high - t_high)
+    low_w = 2 * _weight(t_low) + _weight(d_low - t_low)
+    medium_w = 2 * _weight(t_medium) + _weight(d_medium - t_medium)
 
     if high_w and high_w >= medium_w and high_w >= low_w - 1:
         found = sorted(t_high | d_high)
@@ -93,7 +134,9 @@ def classify_task(title: str, description: str = "", *, high_keywords=None,
     """Return ``high``, ``medium`` or ``low``.
 
     Matching uses whole words/phrases, so e.g. ``examined`` does not match
-    ``exam``. Callers can provide additional keyword collections.
+    ``exam``. When a longer phrase matched, the shorter keywords it contains are
+    ignored, so a "study guide" is medium work rather than a high-load "study".
+    Callers can provide additional keyword collections.
     """
     return classify_task_detail(title, description, estimated_minutes=estimated_minutes,
                                 high_keywords=high_keywords, low_keywords=low_keywords,

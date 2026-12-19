@@ -11,6 +11,11 @@ from pathlib import Path
 def _default_db_path() -> Path:
     """Keep development data beside the backend, and packaged data in AppData."""
     if getattr(sys, "frozen", False):
+        executable_dir = Path(sys.executable).resolve().parent
+        # A portable bundle carries this marker next to AuraPlan.exe so its
+        # profiles and tasks travel with the USB folder.
+        if (executable_dir / "portable.mode").is_file():
+            return executable_dir / "data" / "auraplan.sqlite3"
         app_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
         return app_data / "AuraPlan" / "auraplan.sqlite3"
     return Path(__file__).with_name("auraplan.sqlite3")
@@ -85,8 +90,10 @@ def initialize_database(db_path=DEFAULT_DB_PATH) -> None:
                 conn.execute(f"INSERT INTO tasks ({quoted}) SELECT {quoted} "
                              "FROM tasks_before_load_migration")
                 conn.execute("DROP TABLE tasks_before_load_migration")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_deadline ON tasks(deadline)")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)")
+                # Renaming the legacy table also renames its indexes. Drop the
+                # old table first, then recreate the indexes on the new table.
+                conn.execute("CREATE INDEX idx_tasks_deadline ON tasks(deadline)")
+                conn.execute("CREATE INDEX idx_tasks_status ON tasks(status)")
                 conn.commit()
             except Exception:
                 conn.rollback()

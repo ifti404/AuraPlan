@@ -4,7 +4,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Mapping
 
-from priority_engine import (hours_until, is_active, score_breakdown, task_load,
+from priority_engine import (DEFAULT_STUDY_END, DEFAULT_STUDY_START, hours_until,
+                             is_active, is_pinned, score_breakdown, task_load,
                              task_minutes)
 
 MIN_PARTIAL_MINUTES = 20      # smallest useful chunk of an urgent task
@@ -40,12 +41,17 @@ def _sequence(items, energy):
             fit = {"low": 0, "medium": 1, "high": 2}.get(load, 0)
         else:
             fit = 0
-        return (0 if urgent else 1, fit, -item["priority_score"])
+        # A pinned task is what the student asked to do, so it leads the order
+        # even when the scoring would rather start with something easier.
+        return (0 if item.get("pinned") else 1, 0 if urgent else 1, fit,
+                -item["priority_score"])
     return sorted(items, key=key)
 
 
 def generate_schedule(tasks, *, available_minutes: int, energy: int = 3,
-                      now=None, allow_partial: bool = True) -> dict:
+                      now=None, allow_partial: bool = True,
+                      study_start: int = DEFAULT_STUDY_START,
+                      study_end: int = DEFAULT_STUDY_END) -> dict:
     """Return ordered scheduled tasks plus deferred tasks and remaining time.
 
     Tasks are chosen by priority score (ties: due date, then id/title); one that
@@ -63,20 +69,22 @@ def generate_schedule(tasks, *, available_minutes: int, energy: int = 3,
     eligible = [t for t in tasks if is_active(t)]
     scored = []
     for task in eligible:
-        info = score_breakdown(task, now=now, energy=energy)
+        info = score_breakdown(task, now=now, energy=energy,
+                               study_start=study_start, study_end=study_end)
         scored.append((task, info))
     def ordering(pair):
         task, info = pair
         hours = info["hours_left"]
         identifier = str(_get(task, "id", _get(task, "title", "")))
+        rank = 0 if is_pinned(task) else 1
         if hours is not None and hours <= URGENT_HOURS:
             # Inside the urgent window, protect the task with the least slack
             # first. A duration bonus must not make a later, longer task take
             # the only remaining time ahead of a nearer deadline.
             slack = info["slack_hours"]
-            return (0, slack if slack is not None else float("inf"),
+            return (rank, 0, slack if slack is not None else float("inf"),
                     -info["score"], _due_key(task), identifier)
-        return (1, -info["score"], _due_key(task), identifier)
+        return (rank, 1, -info["score"], _due_key(task), identifier)
 
     scored.sort(key=ordering)
 
@@ -86,6 +94,7 @@ def generate_schedule(tasks, *, available_minutes: int, energy: int = 3,
         duration = task_minutes(task)
         item = dict(task) if isinstance(task, Mapping) else vars(task).copy()
         item["priority_score"] = info["score"]
+        item["study_hours_left"] = info["study_hours_left"]
         item["reason"] = "; ".join(info["reasons"]).capitalize()
         item["_hours_left"] = info["hours_left"]
         urgent = info["hours_left"] is not None and info["hours_left"] <= URGENT_HOURS
