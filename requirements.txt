@@ -1,7 +1,0 @@
-
-customtkinter
-Pillow
-opencv-python
-vosk
-sounddevice
-PyAudio
