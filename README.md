@@ -4,10 +4,10 @@
 
 # AuraPlan
 
-**An offline study planner that tells you what to work on next — then times the work.**
+**An offline study planner that helps you decide what to work on next — and tracks your focus.**
 
-Plan around real deadlines, effort and energy. Focus with a timer that notices when you
-walk away. See what the week actually looked like, not what you hoped it would.
+Plan around deadlines, effort and energy. Focus with a timer that detects when you
+step away. Review how your week actually went, not just how you planned it.
 
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PyQt6](https://img.shields.io/badge/Interface-PyQt6-41CD52?logo=qt&logoColor=white)](https://www.riverbankcomputing.com/software/pyqt/)
@@ -45,7 +45,7 @@ walk away. See what the week actually looked like, not what you hoped it would.
 ### Plan the work
 - **Deadline-aware scheduling** — tasks are ranked by urgency, effort and your current
   energy, then placed into real clock times (`14:05–14:50`, not “45 minutes”).
-- **A week that admits the truth** — the next seven days are planned together, and work
+- **A realistic weekly plan** — the next seven days are planned together, and work
   that cannot fit before its deadline is flagged instead of silently dropped.
 - **Repeating tasks** — daily, weekdays, weekly or monthly; the next two weeks create
   themselves when the app opens.
@@ -54,8 +54,8 @@ walk away. See what the week actually looked like, not what you hoped it would.
 
 ### Focus on one thing
 - **A real focus timer** — pause, resume, and automatic pause after four idle minutes.
-- **Honest records** — a sitting shorter than a minute is not counted, and minutes are
-  floored, never rounded up, so the streak means something.
+- **Accurate session records** — a sitting shorter than a minute is not counted, and minutes are
+  floored, never rounded up, keeping your records accurate.
 - **Session history** — every sitting stores length, energy, load and whether it finished.
 
 ### Learn from the week
@@ -132,7 +132,7 @@ whether AuraPlan is silent, answers only, or speaks everything.
 
 ## Demo database
 
-Want to see a lived-in plan instead of an empty one? A ready-made database ships in
+Want to explore a populated plan instead of starting with an empty database? A sample database is included in
 [`demo/AuraPlan-demo.sqlite3`](demo/AuraPlan-demo.sqlite3):
 
 - 108 tasks across pending, in-progress, completed and cancelled, with notes and pins
@@ -164,7 +164,7 @@ The demo is a normal AuraPlan database: nothing is special-cased.
 
 ## Your data
 
-Everything is local. There is no account, no cloud AI and no network call.
+Everything stays local. No account, cloud AI or network connection is required.
 
 | Run | Database |
 | --- | --- |
@@ -237,8 +237,8 @@ device; the only optional download is the Vosk model you install yourself.
 
 ## Contributing
 
-Bug reports and suggestions are welcome — please open an issue before a substantial
-change. Keep the test suite green and run the app at least once on Windows.
+Bug reports and suggestions are welcome. Please open an issue before making substantial
+changes, keep the test suite passing, and test the app on Windows.
 
 ## License
 
