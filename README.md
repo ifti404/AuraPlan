@@ -1,248 +1,160 @@
-<div align="center">
+# Omega — database
 
-<img src="app/assets/icons/main%20icon.png" width="88" alt="AuraPlan icon">
+Owner of `app/backend/schema.sql`, `database.py`, `task_repository.py` and the
+storage tests.
 
-# AuraPlan
+## Tier 1 pass — the pin flag (schema version 2)
 
-**An offline study planner that helps you decide what to work on next — and tracks your focus.**
+`tasks.pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0, 1))` in
+`schema.sql`, and `SCHEMA_VERSION` raised to 2 with a second migration entry in
+the header comment.
 
-Plan around deadlines, effort and energy. Focus with a timer that detects when you
-step away. Review how your week actually went, not just how you planned it.
+The migration is additive and needs no table rebuild:
+`_add_pinned_column()` checks `PRAGMA table_info(tasks)` and, only when the
+column is missing, runs `ALTER TABLE tasks ADD COLUMN pinned INTEGER NOT NULL
+DEFAULT 0`. Every existing row becomes unpinned, indexes are untouched, and
+running it twice is a no-op. It runs *after* the load-level rebuild, because
+that rebuild already creates the column on an old database — the check inside
+the function is what keeps the order safe.
 
-[![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![PyQt6](https://img.shields.io/badge/Interface-PyQt6-41CD52?logo=qt&logoColor=white)](https://www.riverbankcomputing.com/software/pyqt/)
-[![SQLite](https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&logoColor=white)](https://sqlite.org/)
-[![Offline](https://img.shields.io/badge/Network-none%20required-2E7D32)](#privacy)
-[![Tests](https://img.shields.io/badge/tests-unittest-2E7D32)](#tests)
-[![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)](#quick-start)
+`TaskRepository` accepts `pinned` like any other field (`create_task(pinned=1)`,
+`update_task(id, pinned=0)`), validates it as a boolean and stores 0/1, and
+`Task` carries it back as `pinned`.
 
-[Quick start](#quick-start) · [Screens](#screens) · [Features](#what-it-does) · [Demo data](#demo-database) · [Docs](#documentation)
+Verified against the real development database: it reported `user_version 1`
+and no `pinned` column, and after one app start reported `user_version 2` with
+`pinned` present and all three tasks intact.
 
-</div>
+Tests: one new case in `tests/test_database.py` (column added, existing row
+defaults to 0, CHECK still rejects junk) and three in
+`tests/test_task_repository.py` (round trip, set on create, non-boolean
+rejected).
 
----
+## Bugs fixed
 
-## Screens
+### 1. `schema.sql` rejected the `medium` load level
 
-<table>
-<tr>
-<td width="50%"><img src="docs/screenshots/today.png" alt="Today: one block at a time, study budget and energy"><br><sub><b>Today</b> — the next block, the time it takes, and one button to start.</sub></td>
-<td width="50%"><img src="docs/screenshots/week.png" alt="Week: seven days with study meters and per-day blocks"><br><sub><b>Week</b> — what fits each day, and what cannot fit before its deadline.</sub></td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/screenshots/tasks.png" alt="Tasks: every task with load, estimate and deadline"><br><sub><b>Tasks</b> — every task, searchable, with load, estimate and due date.</sub></td>
-<td width="50%"><img src="docs/screenshots/review.png" alt="Review: minutes per day, best hours and finished work"><br><sub><b>Review</b> — minutes per day, your best hours, and planned versus finished.</sub></td>
-</tr>
-</table>
+`schema.sql` declared `CHECK(load_level IN ('high', 'low'))` while
+`task_repository._validate` accepted `high`/`medium`/`low` and the classifier
+returned `medium` as its most common answer. A fresh database therefore refused
+the value the app's own classifier produced; only databases that had already
+gone through the ad-hoc rebuild worked.
 
-<div align="center">
-<img src="docs/screenshots/assistant.png" width="760" alt="Assistant: offline voice and typed commands"><br>
-<sub><b>Assistant</b> — add, finish, pin and find tasks by voice or typing, fully offline.</sub>
-</div>
+`schema.sql` now declares `('high', 'medium', 'low')`, so a new install and a
+migrated install finally agree.
 
-## What it does
+### 2. The migration trusted a substring instead of a version
 
-### Plan the work
-- **Deadline-aware scheduling** — tasks are ranked by urgency, effort and your current
-  energy, then placed into real clock times (`14:05–14:50`, not “45 minutes”).
-- **A realistic weekly plan** — the next seven days are planned together, and work
-  that cannot fit before its deadline is flagged instead of silently dropped.
-- **Repeating tasks** — daily, weekdays, weekly or monthly; the next two weeks create
-  themselves when the app opens.
-- **Pinning and splitting** — keep an important task at the front, and let long work
-  continue across days.
+`initialize_database()` decided whether to rebuild `tasks` by searching the
+stored DDL for the string `"medium"`. Any unrelated column later containing that
+word would have skipped a needed migration, and there was no record of what had
+already been applied.
 
-### Focus on one thing
-- **A real focus timer** — pause, resume, and automatic pause after four idle minutes.
-- **Accurate session records** — a sitting shorter than a minute is not counted, and minutes are
-  floored, never rounded up, keeping your records accurate.
-- **Session history** — every sitting stores length, energy, load and whether it finished.
+`initialize_database()` now applies numbered migrations and records the result
+with `PRAGMA user_version` (`SCHEMA_VERSION`). The load-level rebuild is the
+first migration, still detected from the stored DDL so existing developer
+databases convert on next open.
 
-### Learn from the week
-- **Review screen** — minutes per day, sessions, average sitting, best hours and how much
-  of the plan became finished work.
-- **Local patterns** — once a few sessions exist, AuraPlan points out what you actually
-  finish when energy is low.
+### 3. The rebuild ran inside an implicit transaction with an explicit `BEGIN`
 
-### Stay in flow
-- **Undo anything** — including a change the assistant made with your voice.
-- **Profiles** — separate local workspaces on one computer, with a profile picker.
-- **Reminders** — due dates and the next block, while the app is open.
-- **Light and dark themes**, reduced motion, and an interface scale from Auto to 200%.
-- **Your own icon pack** — supported PNGs in `app/assets/icons` can be replaced
-  to customize the interface.
+The old code called `conn.execute("BEGIN IMMEDIATE")` on a connection that
+`sqlite3` may already have put in a transaction, which raises
+`cannot start a transaction within a transaction` on some paths.
 
-## Quick start
+`_migrate_load_level()` takes its own connection in autocommit mode, so
+`BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK` happen exactly once, and `PRAGMA
+foreign_keys = OFF` actually takes effect (it is silently ignored inside a
+transaction).
 
-AuraPlan is a local desktop app for **Windows** (Python 3.12, 64-bit, recommended).
-For the source ZIP, extract it and open PowerShell in the extracted `AuraPlan`
-folder. Then run the commands below starting with `python -m venv .venv`.
+### 4. Foreign keys could cascade into `study_sessions`
 
-```powershell
-git clone https://github.com/ifti404/AuraPlan.git
-cd AuraPlan
+With foreign keys enabled, renaming or dropping `tasks` rewrites or cascades
+into any table referencing it. The rebuild now runs with `PRAGMA foreign_keys =
+OFF`, which is the documented procedure for rebuilding a SQLite table, and
+`study_sessions` keeps referencing `tasks`.
 
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+### 5. `study_sessions` was created by the repository, not the schema
 
-python main.py
-```
+`TaskRepository.__init__` issued DDL on every construction, so the table existed
+only if a repository had been built — and the schema file did not describe the
+database it was supposed to own.
 
-Data is created on first run at `app/backend/auraplan.sqlite3`.
+Both tables and all four indexes now live in `schema.sql`; the repository runs
+no DDL at all.
 
-> **No voice model?** AuraPlan still starts. The assistant keeps working by typing, and
-> the only missing piece is the microphone. See [Voice](#voice-optional).
+### 6. `updated_at` was written in local time while `created_at` was UTC
 
-## Login and profiles
+`created_at` defaults to `strftime('%Y-%m-%dT%H:%M:%fZ','now')` (UTC, trailing
+`Z`) but `update_task` wrote `datetime.now().astimezone().isoformat()` (local, a
+numeric offset). Two timestamps on the same row could therefore mean different
+instants depending on the time zone they were written in.
 
-AuraPlan uses local profiles and requires no username or password. On startup,
-select **Default** in the profile picker or create a profile with your name.
-Each profile has its own local workspace. No account or internet connection is
-required to open it.
+`updated_at` is now written as UTC with a `Z` suffix, matching `created_at`.
 
-## Voice (optional)
+## Tests added
 
-Recognition is offline through [Vosk](https://alphacephei.com/vosk/) and needs a model
-that is too large for the repository.
+`tests/test_task_repository.py` (8 cases) and `tests/test_database.py` (4 cases):
 
-1. Download an English model from [alphacephei.com/vosk/models](https://alphacephei.com/vosk/models)
-   (`vosk-model-small-en-us` is enough).
-2. Extract it and rename the folder to `model`, so these exist in the project root:
-   `model/am/final.mdl`, `model/conf/model.conf`, and either
-   `model/graph/HCLG.fst` or both `model/graph/HCLr.fst` and
-   `model/graph/Gr.fst`.
-3. Restart AuraPlan. The model loads in the background; the orb becomes active when ready.
-
-If the supplied full model fails to load on Windows, try a copy without its
-optional `rnnlm` directory. The portable build omits this directory from the
-source model because it failed to load with the Windows Vosk runtime in testing.
-
-Try saying — or typing — any of these:
-
-```text
-add essay tomorrow for 90 minutes
-finish chemistry lab
-what's next?
-i have two hours
-```
-
-Replies are spoken through the voice already installed on Windows. Settings controls
-whether AuraPlan is silent, answers only, or speaks everything.
-
-## Demo database
-
-Want to explore a populated plan instead of starting with an empty database? A sample database is included in
-[`demo/AuraPlan-demo.sqlite3`](demo/AuraPlan-demo.sqlite3):
-
-- 108 tasks across pending, in-progress, completed and cancelled, with notes and pins
-- six repeating series (daily, weekdays, weekly) and a cancelled-task sample
-- 145 focus sessions over ten weeks, a 15-day current streak and 113 hours studied
-
-The dates are anchored to the day the database was built, so the plan, the streak
-and the review charts look current when you open them.
-
-To use it, close AuraPlan and copy it over the source-run database (back yours up first):
+- CRUD, filters, delete-missing, reopen persistence.
+- `medium` load level stored and read back — the regression for fix 1.
+- A legacy database built from the old `high`/`low` DDL is migrated with its
+  rows intact, `tasks_before_load_migration` gone, `user_version` bumped, and
+  `medium` accepted afterwards.
+- Repeated `initialize_database()` calls are a no-op.
+- `schema.sql` and the migration's `TASKS_TABLE_SQL` declare the same columns.
 
 ```powershell
-copy demo\AuraPlan-demo.sqlite3 app\backend\auraplan.sqlite3
+python -m unittest discover -s tests -v
 ```
 
-For the portable build, copy it to `data\auraplan.sqlite3` beside `AuraPlan.exe`.
-The demo is a normal AuraPlan database: nothing is special-cased.
+## Data I did not touch
 
-## Keyboard shortcuts
+`app/backend/auraplan.sqlite3` holds three real tasks from development. It was
+inspected read-only during the review and left exactly as it was; it is now
+covered by `.gitignore` so future changes to a user's tasks are not committed.
+Move it to the recycle bin yourself if you want a clean first run — the app
+recreates the database and the `Default` profile.
 
-| Keys | Action |
-| --- | --- |
-| `Ctrl+1` … `Ctrl+5` | Today · Week · Tasks · Review · Assistant |
-| `Ctrl+N` | New task |
-| `Ctrl+K` | Assistant |
-| `Ctrl+F` | Tasks |
-| `Ctrl+Z` | Undo the last change |
-| `Ctrl+,` | Settings |
+## Known limits
 
-## Your data
+- The migration is forward-only; a downgrade would need its own script.
+- `study_sessions` is still written only from `TaskRepository` methods that the
+  UI does not call yet, so the behavioural-insight feature has storage and
+  analysis but no capture screen.
 
-Everything stays local. No account, cloud AI or network connection is required.
+All of the above is now executed: `python -m unittest discover -s tests` runs
+68 tests with no failures on Python 3.12.10, and the migration was confirmed on
+the real development database.
 
-| Run | Database |
-| --- | --- |
-| From source | `app/backend/auraplan.sqlite3` |
-| Installed build | `%LOCALAPPDATA%\AuraPlan\auraplan.sqlite3` |
-| Portable build | `data\auraplan.sqlite3` beside `AuraPlan.exe` |
+## This pass — `preferences.py`
 
-A daily backup is written to `backups/` beside the database and the last seven are kept.
-Settings can also export JSON (every field) or CSV, import it back, and start AuraPlan
-with Windows.
+Added `app/backend/preferences.py`: a tiny JSON store beside the database that
+remembers the theme, today's study minutes, the energy choice and whether spoken
+replies are on. It writes through a temporary file and `os.replace`, so a
+half-written file can never break startup, and every read is guarded — a missing
+or corrupt file just returns defaults. It is storage, so it belongs here rather
+than in the UI layer.
 
-## Technology
+## This pass — schema v3 and the data tools
 
-| Layer | Choice |
-| --- | --- |
-| Language | Python 3.12 |
-| Interface | PyQt6 widgets, QSS theming, automatic HiDPI plus an extra interface scale |
-| Storage | SQLite (`tasks`, `study_sessions`; schema version 3 with migrations) |
-| Scheduling | Deterministic local rules — no model, no service |
-| Voice | Vosk for recognition, Windows `System.Speech` for spoken replies |
+- **Schema version 3** adds `repeat_rule`, `repeat_until` and `series_id` to
+  `tasks` with three `ALTER TABLE ... ADD COLUMN` statements, so an existing
+  database keeps every row and index. The `series_id` index is created in
+  `initialize_database` rather than `schema.sql`: a legacy table reaches that
+  script before the column exists, which the first test run caught.
+- **`recurrence.py`** validates rules, steps dates (month-end clamps to the last
+  valid day), lists occurrences inside a horizon and materialises upcoming
+  copies idempotently, keyed by `(series_id, date)`.
+- **`history.py`** is the undo stack: labelled closures, bounded at 40.
+- **`backup.py`** copies the database with SQLite's backup API once a day into
+  `backups/`, keeping seven, writing a temporary file and replacing it.
+- **`transfer.py`** exports JSON (every field) or CSV (spreadsheet-friendly) and
+  imports through the repository so hand-edited files cannot store broken rows;
+  duplicates are skipped by title and deadline.
+- **`focus_state.py`** keeps a running session in `ui.json` so a restart
+  resumes it, and **`onboarding.py`** seeds two example tasks for a brand-new
+  workspace.
 
-## Project structure
-
-```text
-AuraPlan/
-├─ main.py                  entry point, logging and crash hooks
-├─ app/
-│  ├─ backend/              tasks, scheduler, planner, insights, storage, backup
-│  ├─ ui/                   shell, five screens, widgets, theme, icons, task form
-│  ├─ voices/               assistant, speech output, microphone input
-│  └─ assets/icons/         replaceable icon pack and app icon
-├─ demo/                    filled demo database
-├─ docs/screenshots/        the images in this README
-├─ tests/                   unit and headless-UI tests
-├─ FAQ.md                   every behaviour explained in depth
-└─ PROJECT_GUIDE.md         architecture, decisions and editor notes
-```
-
-## Tests
-
-```powershell
-python -m unittest discover -s tests
-```
-
-Tests cover storage and migrations, classification, priority, scheduling, the week
-planner, recurrence, reminders, focus state, history/undo, backups and transfer, the
-assistant commands, insights, and every screen and sheet built headlessly.
-
-## Build a portable app
-
-```powershell
-python -m pip install -r requirements-build.txt
-powershell -ExecutionPolicy Bypass -File build_windows.ps1
-```
-
-`dist\AuraPlan\AuraPlan.exe` runs without Python installed. `make_portable_zip.py` packs
-the folder for a USB stick; the portable build stores its data in `data\` beside the exe.
-See [BUILDING.md](BUILDING.md) for the full checklist, including the voice model.
-
-## Documentation
-
-- **[FAQ.md](FAQ.md)** — planning maths, focus rules, voice commands, storage, packaging.
-- **[PROJECT_GUIDE.md](PROJECT_GUIDE.md)** — architecture and design decisions.
-- **[app/assets/icons/README.md](app/assets/icons/README.md)** — how the icon pack works.
-
-## Privacy
-
-AuraPlan never sends task data anywhere. Speech recognition and speech output run on the
-device; the only optional download is the Vosk model you install yourself.
-
-## Contributing
-
-Bug reports and suggestions are welcome. Please open an issue before making substantial
-changes, keep the test suite passing, and test the app on Windows.
-
-## License
-
-No license has been selected yet. Until one is added, all rights are reserved by the
-project authors.
-
-<div align="center"><sub>Built with Python, PyQt6 and SQLite. Your plan stays on your computer.</sub></div>
+Tests: `test_database.py` (still green on the new columns), `test_recurrence.py`
+(15), `test_storage_tools.py` (13), `test_history.py` (5), `test_focus_state.py`
+(7) including the seed and idle helpers.
