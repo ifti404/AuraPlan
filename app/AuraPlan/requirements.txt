@@ -1,5 +1,0 @@
-
-customtkinter
-opencv-python
-vosk
-sounddevice
